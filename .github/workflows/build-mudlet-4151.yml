@@ -78,8 +78,8 @@ jobs:
           luarocks --lua-version=5.1 --tree=/ucrt64 install lua-zip   || true
           luarocks --lua-version=5.1 --tree=/ucrt64 install lrexlib-pcre || true
           luarocks --lua-version=5.1 --tree=/ucrt64 install luasql-sqlite3 || true
-          luarocks --lua-version=5.1 --tree=/ucrt64 install argparse  || true
-          luarocks --lua-version=5.1 --tree=/ucrt64 install lunajson  || true
+          # argparse / lunajson removed: Mudlet 4.15.1 does not require them.
+          # Mudlet uses yajl for JSON.
 
       - name: Install NSIS
         shell: pwsh
@@ -100,9 +100,13 @@ jobs:
           export MINGW_BASE_DIR=/ucrt64
           # Use the MSYS2 branch in mudlet.pro (lua5.1 / include/lua5.1).
           export WITH_MAIN_BUILD_SYSTEM=NO
-          # Feature toggles: keep built-in fonts and variable splash screen.
+          # Feature toggles. Keep the bundled Ubuntu/Vera fonts (WITH_FONTS=YES):
+          # they are part of Mudlet's normal UI rendering. Drop the developer
+          # splash screen as an unnecessary extra.
           export WITH_UPDATER=NO
           export WITH_3DMAPPER=NO
+          export WITH_FONTS=YES
+          export WITH_VARIABLE_SPLASH_SCREEN=NO
           # WITH_OWN_QTKEYCHAIN left enabled on purpose.
           # MSYS2 names Qt5 tools with a -qt5 suffix, but the generated Makefile
           # hardcodes bare names (lrelease.exe/lupdate.exe). Provide aliases so
@@ -157,8 +161,21 @@ jobs:
           # Mudlet runtime data. Note: in 4.15.1 the Lua scripts live at
           # src/mudlet-lua (not the repository root).
           cp -r "$WS/Mudlet/src/mudlet-lua" .
+          # apply_lite_patch.py removed these from LuaGlobal's loader list;
+          # delete the files too so the installer stays lean. A lite client
+          # uses no Geyser widget, no GMCP, no speech, no debug tools and no
+          # built-in mapper package.
+          rm -rf mudlet-lua/tests mudlet-lua/lua/geyser mudlet-lua/lua/generic-mapper
+          rm -f mudlet-lua/lua/DebugTools.lua mudlet-lua/lua/GMCP.lua \
+                mudlet-lua/lua/CursorShapes.lua mudlet-lua/lua/TTSValues.lua
           mkdir -p translations
           cp -r "$WS/Mudlet/translations/lua" translations/ || true
+          # Only Simplified Chinese and English are offered by the installer.
+          # Keep the JSON index so Mudlet finds the remaining translation files.
+          if [ -d translations/lua/translated ]; then
+            find translations/lua/translated -maxdepth 1 -type f -name 'mudlet-lua_*.json' \
+              ! -name 'mudlet-lua_zh_CN.json' ! -name 'mudlet-lua_en_GB.json' -delete
+          fi
           cp -r "$WS/Mudlet/3rdparty/lcf" . || true
           # NSIS MUI_PAGE_LICENSE needs a LICENSE file in the release dir.
           if [ -f "$WS/Mudlet/LICENSE" ]; then
@@ -183,6 +200,14 @@ jobs:
             cp -r /ucrt64/share/qt5/plugins/. .
           fi
           windeployqt-qt5 Mudlet.exe || true
+
+          # Qt plugins with no purpose in a text-only MUD client.
+          for plugin in bearer sensors positioning virtualkeyboard; do
+            [ -d "plugins/$plugin" ] && rm -rf "plugins/$plugin"
+          done
+          # windeployqt ships Qt's own translations for every locale. Keep only
+          # Simplified Chinese (Mudlet's Lua translations were trimmed above).
+          find . -maxdepth 2 -type f -name 'qtbase_*.qm' ! -name 'qtbase_zh_CN.qm' -delete 2>/dev/null || true
 
           # Mudlet's direct dependency DLLs + Qt platform plugin libs. ntldd
           # output uses Windows-style paths that our filter can miss, so seed
@@ -219,12 +244,43 @@ jobs:
             if [ "$before" = "$after" ]; then break; fi
           done
 
+          # ---- Fail-fast check: required Lua C modules MUST be present -------
+          # Mudlet loads these at startup; a missing one makes LuaGlobal.lua
+          # abort and renders the whole client unusable. Verify both the flat
+          # copies (exe dir) and the standard subtrees before packaging.
+          # Names are the actual DLL filenames produced by pacman/luarocks and
+          # flattened into the release root by the copy step above.
+          required_lua_dlls="lfs.dll yajl.dll rex_pcre.dll lua-utf8.dll"
+          missing=""
+          for dll in $required_lua_dlls; do
+            if [ ! -f "./$dll" ]; then missing="$missing $dll"; fi
+          done
+          # Dotted modules: brimworks.zip -> brimworks/zip.dll (flat: zip.dll),
+          # luasql.sqlite3 -> luasql/sqlite3.dll (flat: sqlite3.dll).
+          if [ ! -f "./zip.dll" ] && [ ! -f "./brimworks/zip.dll" ]; then
+            missing="$missing brimworks/zip.dll"
+          fi
+          if [ ! -f "./luasql/sqlite3.dll" ] && [ ! -f "./sqlite3.dll" ]; then
+            missing="$missing luasql/sqlite3.dll"
+          fi
+          # LuaGlobal.lua must also be present in the deployed mudlet-lua tree.
+          if [ ! -f "./mudlet-lua/lua/LuaGlobal.lua" ]; then
+            missing="$missing mudlet-lua/lua/LuaGlobal.lua"
+          fi
+          if [ -n "$missing" ]; then
+            echo "ERROR: required Lua runtime files missing from release:$missing" >&2
+            echo "Contents of /ucrt64/lib/lua/5.1:" >&2
+            ls -la /ucrt64/lib/lua/5.1 >&2 || true
+            exit 1
+          fi
+
           # Best-effort step: only fail here if the main executable is missing.
           if [ ! -f "$REL/Mudlet.exe" ]; then
             echo "ERROR: Mudlet.exe not found in release dir" >&2
             exit 1
           fi
           echo "Deployment complete: $(find "$REL" -type f | wc -l) files"
+          echo "Lua C modules verified: lfs, yajl, rex_pcre, lua-utf8/utf8, brimworks.zip, luasql/sqlite3"
           exit 0
 
       - name: Build NSIS installer

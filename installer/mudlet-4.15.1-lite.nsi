@@ -37,7 +37,7 @@ SetCompressor /SOLID lzma
   !define MUI_UNICON "${MUI_ICON_OVERRIDE}"
 !endif
 !define MUI_WELCOMEPAGE_TITLE "Mudlet ${MUDLET_VERSION} Lite Setup"
-!define MUI_WELCOMEPAGE_TEXT "This will install Mudlet ${MUDLET_VERSION} Lite (updater, 3D mapper, IRC, Discord, speech and spell-check removed).$\r$\n$\r$\nA custom, feature-reduced build. $\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This will install Mudlet ${MUDLET_VERSION} Lite.$\r$\n$\r$\nRemoved: updater, 3D mapper, IRC, Discord, speech, spell-check, unused Lua modules and developer splash screen. Bundled fonts are kept.$\r$\n$\r$\nClick Next to continue."
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${RELEASE_DIR}\LICENSE"
@@ -74,13 +74,16 @@ SectionEnd
 ; --- Start menu shortcuts --------------------------------------------------
 Section "Start Menu Shortcuts" SecShortcuts
   CreateDirectory "$SMPROGRAMS\Mudlet Lite"
-  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0
-  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Uninstall.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
+  ; 7th arg = working directory. Set it to $INSTDIR so Lua's default cpath
+  ; entry ".\?.dll" resolves to the folder holding the bundled Lua modules
+  ; (defence in depth alongside the appPath patch in TLuaInterpreter.cpp).
+  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0 "$INSTDIR"
+  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Uninstall.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0 "$INSTDIR"
 SectionEnd
 
 ; --- Desktop shortcut (optional) -------------------------------------------
 Section "Desktop Shortcut" SecDesktop
-  CreateShortcut "$DESKTOP\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0
+  CreateShortcut "$DESKTOP\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0 "$INSTDIR"
 SectionEnd
 
 ; --- Descriptions ----------------------------------------------------------

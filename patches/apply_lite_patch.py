@@ -4,7 +4,8 @@ Mudlet 4.15.1 "Lite" feature-removal patch.
 Applied to a fresh checkout of Mudlet/Mudlet @ Mudlet-4.15.1.
 
 Strategy (keeps the build reliable):
-  - Updater / 3D Mapper / variable splash / fonts : WITH_* env vars (in workflow)
+  - Updater / 3D Mapper / variable splash : WITH_* env vars (in workflow)
+    (bundled Ubuntu/Vera fonts are intentionally kept: WITH_FONTS=YES)
   - TextToSpeech : `QT -= texttospeech` + no module installed
   - Hunspell     : header stubs (no-op) + unlink real lib + no DLL packaged
   - IRC / Discord: menu entries removed from main_window.ui and their slots
@@ -169,6 +170,104 @@ if n == 0:
     raise RuntimeError(
         "FATAL: could not locate 'pGlobalLua = newstate()/luaL_newstate();' in "
         "TLuaInterpreter::initLuaGlobals(). Refusing to build with the leak unfixed.")
+
+# --- Fix Windows Lua module search path for the MSYS2 build -----------------
+# Upstream 4.15.1 only adds the application directory to package.cpath/path on
+# Windows when INCLUDE_MAIN_BUILD_SYSTEM is defined (the AppVeyor/Qt-SDK build).
+# Our build uses WITH_MAIN_BUILD_SYSTEM=NO, so that branch is compiled out and
+# the ONLY cpath entries left are the profile dir and Lua's compiled-in
+# defaults ("./?.dll" = process CWD, "../lib/lua/5.1" = exe's parent). None of
+# them point at the exe directory where we deploy lfs/yajl/rex_pcre/luasql/
+# utf8/zip DLLs. Result: every module fails to load and LuaGlobal.lua aborts.
+# Patch the Windows branch so it is taken for ALL Windows builds and searches
+# the real application directory (appPath), matching what Linux/macOS already
+# do. Harmless when INCLUDE_MAIN_BUILD_SYSTEM is set (appended before the old
+# hardcoded path, which simply never matches).
+win_path_pat = (
+    r"#elif defined\(Q_OS_WIN32\) && defined\(INCLUDE_MAIN_BUILD_SYSTEM\)\s*\n"
+    r"\s*// For CI builds or users/developers using the setup-windows-sdk\.ps1 method:\s*\n"
+    r'\s*additionalCPaths << qsl\("C:\\\\Qt\\\\Tools\\\\mingw730_32\\\\lib\\\\lua\\\\5\.1\\\\\?\.dll"\);\s*\n'
+    r"#endif"
+)
+win_path_repl = (
+    "#elif defined(Q_OS_WIN32)\n"
+    "    // LITE: search the real application directory for Lua modules on every\n"
+    "    // Windows build. Upstream gated this on INCLUDE_MAIN_BUILD_SYSTEM (the\n"
+    "    // AppVeyor build) but our MSYS2 build needs it too - without it the\n"
+    "    // deployed lfs/yajl/rex_pcre/luasql/utf8/zip DLLs are never found.\n"
+    '    additionalCPaths << qsl("%1/?.dll").arg(appPath);\n'
+    '    additionalLuaPaths << qsl("%1/?.lua").arg(appPath);\n'
+    "#endif"
+)
+n = sub(LUA, win_path_pat, win_path_repl, required=True,
+        label="Windows: add appPath to Lua cpath/path for MSYS2 build")
+if n == 0:
+    raise RuntimeError(
+        "FATAL: could not locate the Q_OS_WIN32/INCLUDE_MAIN_BUILD_SYSTEM Lua "
+        "path block in TLuaInterpreter.cpp. Lua modules would not load; "
+        "refusing to build.")
+
+# ---------------------------------------------------------------------------
+# 5. src/mudlet-lua/lua/LuaGlobal.lua -- drop unused GUI/GMCP modules
+# ---------------------------------------------------------------------------
+# Mudlet's global loader loads every Geyser file plus GMCP/DebugTools/TTS/
+# CursorShapes at startup. A lite, console-only client needs none of these:
+# no Geyser widgets, no GMCP, no speech and no built-in mapper GUI. Keep only
+# the core helper modules that Other.lua, GUIUtils.lua and the C++ side rely on.
+LUA_GLOBAL = "src/mudlet-lua/lua/LuaGlobal.lua"
+# The loader list is a plain Lua table of quoted filenames. Remove every
+# Geyser file plus GMCP/DebugTools/TTS/CursorShapes entries in one pass.
+# Keep: StringUtils, TableUtils, DB, GUIUtils, Other, KeyCodes, IDManager.
+src = read(LUA_GLOBAL)
+lines = src.splitlines(keepends=True)
+kept = []
+dropped = []
+for line in lines:
+    stripped = line.strip().strip(",").strip('"')
+    if stripped.startswith("geyser/"):
+        dropped.append(stripped)
+        continue
+    if stripped in {"GMCP.lua", "DebugTools.lua", "TTSValues.lua", "CursorShapes.lua"}:
+        dropped.append(stripped)
+        continue
+    kept.append(line)
+if dropped:
+    write(LUA_GLOBAL, "".join(kept))
+    log.append(f"[OK]   removed {len(dropped)} unused Lua modules from loader: {', '.join(dropped)}")
+else:
+    log.append("[WARN] no unused Lua modules found in LuaGlobal loader list")
+
+# ---------------------------------------------------------------------------
+# 6. src/mudlet.qrc -- drop bundled packages and MUD-specific icons
+# ---------------------------------------------------------------------------
+# These are embedded into the executable as Qt resources. A lite client does
+# not need bundled third-party packages or vendor logos. Dropping them shrinks
+# the binary and removes menu entries for MUD packages.
+QRC = "src/mudlet.qrc"
+qrc_drop = [
+    r"\s*<file>CF-loader\.xml</file>\s*\n",
+    r"\s*<file>deleteOldProfiles\.xml</file>\s*\n",
+    r"\s*<file>echo\.xml</file>\s*\n",
+    r"\s*<file>run-lua-code-v4\.xml</file>\s*\n",
+    r"\s*<file>run-tests\.xml</file>\s*\n",
+    r"\s*<file>mudlet-mapper\.xml</file>\s*\n",
+    r"\s*<file>mudlet-lua/lua/generic-mapper/generic_mapper\.xml</file>\s*\n",
+    r'\s*<file alias="materiaMagicaIcon">[^<]*</file>\s*\n',
+    r"\s*<file>Mudlet_splashscreen_(?:development|ptb)\.png</file>\s*\n",
+]
+for pat in qrc_drop:
+    sub(QRC, pat, "\n", required=False, label=f"drop qrc entry {pat[:40]}")
+# Drop all MUD-vendor logos (third-party game icons) and Discord/IRC assets.
+sub(QRC, r'\s*<file>icons/(?:120x30RoDLogo|3klogo|3slogo|aardwolf_mud|achaea_120_30|'
+         r'aetolia_120_30|avalon|batmud_mud|carrionfields|chronometer|clessidra|'
+         r'cleftofdimensions|coremud_icon|fiery_mud|generic_mud|gw2|imperian_120_30|'
+         r'legendsofthejedi_120x30|luminari_icon|lusternia_120_30|midnightsun2|mume|'
+         r'reinosdeleyenda_mud|Slothmud|stickmud_icon|wotmudicon|zombiemud)'
+         r'\.(?:png|jpg)</file>\s*\n',
+    "\n", required=False, label="drop bundled MUD vendor logos")
+sub(QRC, r'\s*<file>icons/(?:Discord-[^<]*|mudlet_discord|mudlet_irc|Patreon_Mark_Primary)'
+         r'\.(?:png|jpg)</file>\s*\n',
+    "\n", required=False, label="drop Discord/IRC/Patreon icons")
 
 print("\n".join(log))
 print(f"\n[LITE PATCH] Applied to {ROOT}")
