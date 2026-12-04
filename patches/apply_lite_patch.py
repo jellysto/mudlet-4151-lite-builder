@@ -208,26 +208,33 @@ if n == 0:
         "refusing to build.")
 
 # ---------------------------------------------------------------------------
-# 5. src/mudlet-lua/lua/LuaGlobal.lua -- drop unused GUI/GMCP modules
+# 5. src/mudlet-lua/lua/LuaGlobal.lua -- drop GUI/GMCP modules Mudlet still needs
 # ---------------------------------------------------------------------------
 # Mudlet's global loader loads every Geyser file plus GMCP/DebugTools/TTS/
-# CursorShapes at startup. A lite, console-only client needs none of these:
-# no Geyser widgets, no GMCP, no speech and no built-in mapper GUI. Keep only
-# the core helper modules that Other.lua, GUIUtils.lua and the C++ side rely on.
+# CursorShapes at startup. Most of that is unreachable for a pure-Lua bot, but
+# two dependencies must be preserved:
+#   * DB.lua does `require "DebugTools"` when the global `display` helper is
+#     missing, so DebugTools.lua has to stay in the loader (and on disk),
+#     otherwise the whole LuaGlobal load aborts with "module 'DebugTools' not
+#     found" and Mudlet reports a corrupt installation.
+#   * GUIUtils.lua calls `Geyser.Color.parse()` in its colour helpers, which
+#     needs the `Geyser.Color` table. GeyserColor.lua is self-contained, so keep
+#     just that one file plus an empty `Geyser` namespace table.
+# Everything else (the 20 remaining Geyser widgets, GMCP, TTS, CursorShapes) is
+# dropped.
 LUA_GLOBAL = "src/mudlet-lua/lua/LuaGlobal.lua"
-# The loader list is a plain Lua table of quoted filenames. Remove every
-# Geyser file plus GMCP/DebugTools/TTS/CursorShapes entries in one pass.
-# Keep: StringUtils, TableUtils, DB, GUIUtils, Other, KeyCodes, IDManager.
+KEEP_GEYSER = {"geyser/GeyserColor.lua"}
+DROP_EXTRA = {"GMCP.lua", "TTSValues.lua", "CursorShapes.lua"}
 src = read(LUA_GLOBAL)
 lines = src.splitlines(keepends=True)
 kept = []
 dropped = []
 for line in lines:
     stripped = line.strip().strip(",").strip('"')
-    if stripped.startswith("geyser/"):
+    if stripped.startswith("geyser/") and stripped not in KEEP_GEYSER:
         dropped.append(stripped)
         continue
-    if stripped in {"GMCP.lua", "DebugTools.lua", "TTSValues.lua", "CursorShapes.lua"}:
+    if stripped in DROP_EXTRA:
         dropped.append(stripped)
         continue
     kept.append(line)
@@ -237,12 +244,43 @@ if dropped:
 else:
     log.append("[WARN] no unused Lua modules found in LuaGlobal loader list")
 
+# GeyserColor.lua starts with `Geyser.Color = {}`, so the namespace table must
+# exist before the loader runs. Create it right before the `packages` table.
+sub(
+    LUA_GLOBAL,
+    r"\nlocal packages = \{",
+    "\n-- LITE: GeyserColor.lua only needs the Geyser namespace table.\n"
+    "Geyser = Geyser or {}\n\nlocal packages = {",
+    required=True,
+    label="define empty Geyser namespace for GeyserColor.lua",
+)
+
+# Guard: no module that is still loaded may require a file we removed. This is
+# exactly how the DebugTools breakage slipped through before.
+kept_modules = []
+for ln in kept:
+    m = re.match(r'^\s*"([\w./-]+\.lua)",?\s*$', ln)
+    if m:
+        kept_modules.append(m.group(1))
+dropped_names = {
+    os.path.splitext(os.path.basename(name))[0] for name in dropped
+}
+for module in kept_modules:
+    body = read("src/mudlet-lua/lua/" + module)
+    for target in re.findall(r'require\s*\(?\s*["\']([\w_.]+)["\']', body):
+        if target in dropped_names:
+            raise RuntimeError(
+                f"FATAL: {module} still requires '{target}', which was removed "
+                f"from LuaGlobal's loader list. Keep that module instead.")
+log.append(f"[OK]   no kept Lua module requires a removed module "
+           f"({len(kept_modules)} modules checked)")
+
 # ---------------------------------------------------------------------------
 # 6. src/mudlet.qrc -- drop bundled packages and MUD-specific icons
 # ---------------------------------------------------------------------------
-# These are embedded into the executable as Qt resources. A lite client does
-# not need bundled third-party packages or vendor logos. Dropping them shrinks
-# the binary and removes menu entries for MUD packages.
+# These are embedded into the executable as Qt resources. None of them are
+# reachable by the embedded JHL bot. Dropping them shrinks the binary and
+# removes menu entries for third-party MUD packages.
 QRC = "src/mudlet.qrc"
 qrc_drop = [
     r"\s*<file>CF-loader\.xml</file>\s*\n",

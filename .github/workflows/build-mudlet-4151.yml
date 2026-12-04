@@ -161,13 +161,19 @@ jobs:
           # Mudlet runtime data. Note: in 4.15.1 the Lua scripts live at
           # src/mudlet-lua (not the repository root).
           cp -r "$WS/Mudlet/src/mudlet-lua" .
-          # apply_lite_patch.py removed these from LuaGlobal's loader list;
-          # delete the files too so the installer stays lean. A lite client
-          # uses no Geyser widget, no GMCP, no speech, no debug tools and no
-          # built-in mapper package.
-          rm -rf mudlet-lua/tests mudlet-lua/lua/geyser mudlet-lua/lua/generic-mapper
-          rm -f mudlet-lua/lua/DebugTools.lua mudlet-lua/lua/GMCP.lua \
-                mudlet-lua/lua/CursorShapes.lua mudlet-lua/lua/TTSValues.lua
+          # apply_lite_patch.py trims LuaGlobal's loader list. Two modules must
+          # stay on disk because other kept modules depend on them at load time:
+          #   - DebugTools.lua: DB.lua does `require "DebugTools"`
+          #   - geyser/GeyserColor.lua: GUIUtils.lua uses Geyser.Color.parse
+          rm -rf mudlet-lua/tests mudlet-lua/lua/generic-mapper
+          find mudlet-lua/lua/geyser -type f ! -name 'GeyserColor.lua' -delete 2>/dev/null || true
+          rm -f mudlet-lua/lua/GMCP.lua mudlet-lua/lua/CursorShapes.lua \
+                mudlet-lua/lua/TTSValues.lua
+          # Fail fast if a module that LuaGlobal/DB/GUIUtils need went missing.
+          for f in mudlet-lua/lua/LuaGlobal.lua mudlet-lua/lua/DebugTools.lua \
+                   mudlet-lua/lua/geyser/GeyserColor.lua; do
+            if [ ! -f "$f" ]; then echo "missing required Lua file: $f"; exit 1; fi
+          done
           mkdir -p translations
           cp -r "$WS/Mudlet/translations/lua" translations/ || true
           # Only Simplified Chinese and English are offered by the installer.

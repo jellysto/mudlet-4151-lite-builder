@@ -27,7 +27,7 @@
 | 语音 / TextToSpeech | `QT -= texttospeech`，且不安装该 Qt 模块 |
 | 拼写检查 / Hunspell | 头文件桩（no-op）+ 去掉链接，安装包不含 hunspell DLL |
 | 开发者启动画面 | `WITH_VARIABLE_SPLASH_SCREEN=NO` |
-| 未使用的 Lua 模块 | 从 `LuaGlobal.lua` 加载列表移除 Geyser / GMCP / DebugTools / TTS / CursorShapes，并删除对应文件 |
+| 未使用的 Lua 模块 | 从 `LuaGlobal.lua` 加载列表移除 Geyser 控件 / GMCP / TTS / CursorShapes，并删除对应文件；`DebugTools.lua` 与 `geyser/GeyserColor.lua` 保留（`DB.lua`、`GUIUtils.lua` 依赖） |
 | 未使用的 Qt 资源 | 从 `mudlet.qrc` 移除内置第三方包、MUD 厂商图标、Discord/IRC/Patreon 图标 |
 | 多余 Qt 插件 | 删除 bearer / sensors / positioning / virtualkeyboard |
 | 多余翻译 | 仅保留简体中文与英文（Mudlet Lua 翻译与 Qt `qtbase_*.qm`） |
@@ -46,6 +46,7 @@
 | `resetProfile()` 每次重置都泄漏整个 Lua 堆（脚本、房间表、闭包、触发器） | 在 `TLuaInterpreter::initLuaGlobals()` 创建新 state 前先 `lua_close(pGlobalLua)`，与上游 4.21.0 的修法一致 |
 | Windows MSYS2 构建下 `lfs`/`yajl`/`rex_pcre`/`luasql` 等 Lua C 模块全部加载失败 | 上游仅在 `INCLUDE_MAIN_BUILD_SYSTEM` 下才把 exe 目录加入 `package.cpath/path`；补丁改为所有 Windows 构建都搜索真实应用目录（`appPath`），从根源修复模块查找 |
 | 安装包完成提示在非 UTF-8 系统显示乱码 | `.nsi` 全部使用 ASCII 提示文案，避免 makensis 读成 ANSI 后出现 mojibake |
+| 精简后启动报 `module 'DebugTools' not found`、Mudlet 判定安装损坏 | `DB.lua` 加载时需要 `require "DebugTools"`，因此保留 `DebugTools.lua`（及 `GUIUtils.lua` 用到的 `geyser/GeyserColor.lua`）；补丁新增“保留模块不得 require 已删模块”的静态校验，构建时并检查这两个文件存在 |
 
 `apply_lite_patch.py` 对上述强制项定位不到目标代码时会直接报错中止构建。
 
