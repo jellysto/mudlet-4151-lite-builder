@@ -44,7 +44,7 @@
 | 问题 | 修复 |
 |------|------|
 | `resetProfile()` 每次重置都泄漏整个 Lua 堆（脚本、房间表、闭包、触发器） | 在 `TLuaInterpreter::initLuaGlobals()` 创建新 state 前先 `lua_close(pGlobalLua)`，与上游 4.21.0 的修法一致 |
-| Windows MSYS2 构建下 `lfs`/`yajl`/`rex_pcre`/`luasql` 等 Lua C 模块全部加载失败 | 上游仅在 `INCLUDE_MAIN_BUILD_SYSTEM` 下才把 exe 目录加入 `package.cpath/path`；补丁改为所有 Windows 构建都搜索真实应用目录（`appPath`），并让安装包快捷方式以 `$INSTDIR` 为工作目录作为双保险 |
+| Windows MSYS2 构建下 `lfs`/`yajl`/`rex_pcre`/`luasql` 等 Lua C 模块全部加载失败 | 上游仅在 `INCLUDE_MAIN_BUILD_SYSTEM` 下才把 exe 目录加入 `package.cpath/path`；补丁改为所有 Windows 构建都搜索真实应用目录（`appPath`），从根源修复模块查找 |
 | 安装包完成提示在非 UTF-8 系统显示乱码 | `.nsi` 全部使用 ASCII 提示文案，避免 makensis 读成 ANSI 后出现 mojibake |
 
 `apply_lite_patch.py` 对上述强制项定位不到目标代码时会直接报错中止构建。

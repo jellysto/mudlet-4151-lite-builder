@@ -74,16 +74,15 @@ SectionEnd
 ; --- Start menu shortcuts --------------------------------------------------
 Section "Start Menu Shortcuts" SecShortcuts
   CreateDirectory "$SMPROGRAMS\Mudlet Lite"
-  ; 7th arg = working directory. Set it to $INSTDIR so Lua's default cpath
-  ; entry ".\?.dll" resolves to the folder holding the bundled Lua modules
-  ; (defence in depth alongside the appPath patch in TLuaInterpreter.cpp).
-  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0 "$INSTDIR"
-  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Uninstall.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0 "$INSTDIR"
+  ; Lua module lookup is fixed in TLuaInterpreter.cpp via appPath. NSIS's
+  ; CreateShortcut has no working-directory parameter, so do not pass one.
+  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0
+  CreateShortcut "$SMPROGRAMS\Mudlet Lite\Uninstall.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
 SectionEnd
 
 ; --- Desktop shortcut (optional) -------------------------------------------
 Section "Desktop Shortcut" SecDesktop
-  CreateShortcut "$DESKTOP\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0 "$INSTDIR"
+  CreateShortcut "$DESKTOP\Mudlet Lite.lnk" "$INSTDIR\Mudlet.exe" "" "$INSTDIR\Mudlet.exe" 0
 SectionEnd
 
 ; --- Descriptions ----------------------------------------------------------
