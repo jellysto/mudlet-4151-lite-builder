@@ -282,6 +282,7 @@ log.append(f"[OK]   no kept Lua module requires a removed module "
 # reachable by the embedded JHL bot. Dropping them shrinks the binary and
 # removes menu entries for third-party MUD packages.
 QRC = "src/mudlet.qrc"
+qrc_before = set(re.findall(r'<file(?:\s+alias="[^"]*")?>([^<]+)</file>', read(QRC)))
 qrc_drop = [
     r"\s*<file>CF-loader\.xml</file>\s*\n",
     r"\s*<file>deleteOldProfiles\.xml</file>\s*\n",
@@ -296,8 +297,10 @@ qrc_drop = [
 for pat in qrc_drop:
     sub(QRC, pat, "\n", required=False, label=f"drop qrc entry {pat[:40]}")
 # Drop all MUD-vendor logos (third-party game icons) and Discord/IRC assets.
+# NOTE: chronometer.png is NOT a vendor logo -- it is Mudlet's own Timers
+# toolbar icon (mudlet.cpp: QAction(QIcon(":/icons/chronometer.png")), "Timers").
 sub(QRC, r'\s*<file>icons/(?:120x30RoDLogo|3klogo|3slogo|aardwolf_mud|achaea_120_30|'
-         r'aetolia_120_30|avalon|batmud_mud|carrionfields|chronometer|clessidra|'
+         r'aetolia_120_30|avalon|batmud_mud|carrionfields|clessidra|'
          r'cleftofdimensions|coremud_icon|fiery_mud|generic_mud|gw2|imperian_120_30|'
          r'legendsofthejedi_120x30|luminari_icon|lusternia_120_30|midnightsun2|mume|'
          r'reinosdeleyenda_mud|Slothmud|stickmud_icon|wotmudicon|zombiemud)'
@@ -306,6 +309,45 @@ sub(QRC, r'\s*<file>icons/(?:120x30RoDLogo|3klogo|3slogo|aardwolf_mud|achaea_120
 sub(QRC, r'\s*<file>icons/(?:Discord-[^<]*|mudlet_discord|mudlet_irc|Patreon_Mark_Primary)'
          r'\.(?:png|jpg)</file>\s*\n',
     "\n", required=False, label="drop Discord/IRC/Patreon icons")
+
+# Guard: an icon we dropped from mudlet.qrc must not be referenced by Mudlet's
+# own C++/UI code. (chronometer.png -- the Timers toolbar icon -- once slipped
+# through the vendor-logo list and left the toolbar button iconless.) Icons
+# that upstream itself never bundled (QIcon::fromTheme fallbacks like
+# edit-copy.png) are not in qrc_before, so they never trigger this guard.
+qrc_after = set(re.findall(r'<file(?:\s+alias="[^"]*")?>([^<]+)</file>', read(QRC)))
+dropped_icons = {path.rsplit("/", 1)[-1] for path in qrc_before - qrc_after}
+missing_icons = set()
+checked_icons = set()
+for dirpath, _dirs, files in os.walk(os.path.join(ROOT, "src")):
+    for fn in files:
+        if not fn.endswith((".cpp", ".h", ".ui")):
+            continue
+        with open(os.path.join(dirpath, fn), "r", encoding="utf-8",
+                  errors="surrogateescape") as f:
+            body = f.read()
+        for icon in re.findall(r'":/icons/([\w.-]+\.(?:png|jpg|svg))"', body):
+            checked_icons.add(icon)
+            if icon in dropped_icons:
+                missing_icons.add(icon)
+if missing_icons:
+    # Vendor logos and Discord/IRC/Patreon assets are deliberately dropped even
+    # though code still mentions them (profile icon picker, disabled menus):
+    # a blank icon there is harmless. Anything else is a real regression.
+    deliberate_icon_re = re.compile(
+        r"^(?:120x30RoDLogo|3klogo|3slogo|aardwolf_mud|achaea_120_30|aetolia_120_30|"
+        r"avalon|batmud_mud|carrionfields|clessidra|cleftofdimensions|coremud_icon|"
+        r"fiery_mud|generic_mud|gw2|imperian_120_30|legendsofthejedi_120x30|"
+        r"luminari_icon|lusternia_120_30|midnightsun2|mume|reinosdeleyenda_mud|"
+        r"Slothmud|stickmud_icon|wotmudicon|zombiemud)\.(?:png|jpg)$"
+        r"|^Discord-|^mudlet_discord\.|^mudlet_irc\.|^Patreon_Mark_Primary\.")
+    unexpected = {i for i in missing_icons if not deliberate_icon_re.match(i)}
+    if unexpected:
+        raise RuntimeError(
+            "FATAL: icons dropped from mudlet.qrc are still referenced by Mudlet's "
+            "own code: " + ", ".join(sorted(unexpected)))
+log.append(f"[OK]   none of the {len(dropped_icons)} dropped qrc entries is "
+           f"referenced by Mudlet's own code ({len(checked_icons)} icon literals checked)")
 
 print("\n".join(log))
 print(f"\n[LITE PATCH] Applied to {ROOT}")
